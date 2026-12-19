@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>La Corsa di Oscar - Regalo da Alessandro e Sergio</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #2c3e50;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+            touch-action: manipulation;
+        }
+        #game-container {
+            position: relative;
+            width: 360px;
+            height: 600px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            background-color: #555;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            right: 15px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 20px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+        }
+        #start-screen, #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        h1 { margin-bottom: 10px; color: #f1c40f; }
+        p { font-size: 16px; line-height: 1.5; margin-bottom: 25px; }
+        button {
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 25px;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(231, 76, 60, 0.4);
+        }
+        button:active { transform: scale(0.95); }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="360" height="600"></canvas>
+    
+    <div id="ui-layer">
+        <div>KM: <span id="score">0.0</span></div>
+        <div>Record: <span id="high-score">0.0</span></div>
+    </div>
+
+    <div id="start-screen">
+        <h1>🚴‍♂️ Vai Oscar!</h1>
+        <p>Un regalo speciale da<br><strong>Alessandro & Sergio</strong></p>
+        <p style="font-size: 14px; color: #ccc;">Usa le <strong>Frecce Destra/Sinistra</strong> o tocca i lati dello schermo per schivare le buche e prendere le borracce!</p>
+        <button onclick="startGame()">PEDALA!</button>
+    </div>
+
+    <div id="game-over-screen" class="hidden">
+        <h1>💥 Foratura!</h1>
+        <p id="final-message">Hai percorso 0.0 km!</p>
+        <button onclick="startGame()">RIPROVA</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const highScoreEl = document.getElementById('high-score');
+    const startScreen = document.getElementById('start-screen');
+    const gameOverScreen = document.getElementById('game-over-screen');
+    const finalMessage = document.getElementById('final-message');
+
+    // Configurazione gioco
+    const lanes =; // Posizione X delle 3 corsie
+    let currentLane = 1; // 0 = sinistra, 1 = centro, 2 = destra
+    let score = 0;
+    let highScore = localStorage.getItem('oscarHighScore') || 0;
+    highScoreEl.innerText = parseFloat(highScore).toFixed(1);
+    
+    let gameSpeed = 5;
+    let isGameOver = false;
+    let animationId;
+    let roadOffset = 0;
+
+    // Oggetti in gioco (ostacoli e bonus)
+    let items = [];
+    let spawnTimer = 0;
+
+    // Controlli Tastiera
+    document.addEventListener('keydown', (e) => {
+        if (isGameOver) return;
+        if (e.key === 'ArrowLeft' && currentLane > 0) currentLane--;
+        if (e.key === 'ArrowRight' && currentLane < 2) currentLane++;
+    });
+
+    // Controlli Touch / Click (sinistra o destra dello schermo)
+    canvas.addEventListener('pointerdown', (e) => {
+        if (isGameOver) return;
+        const rect = canvas.getBoundingClientRect();
+        const clickX = e.clientX - rect.left;
+        if (clickX < canvas.width / 2 && currentLane > 0) {
+            currentLane--;
+        } else if (clickX >= canvas.width / 2 && currentLane < 2) {
+            currentLane++;
+        }
+    });
+
+    function startGame() {
+        startScreen.classList.add('hidden');
+        gameOverScreen.classList.add('hidden');
+        currentLane = 1;
+        score = 0;
+        gameSpeed = 5;
+        items = [];
+        isGameOver = false;
+        update();
+    }
+
+    function spawnItem() {
+        const lane = Math.floor(Math.random() * 3);
+        const isBonus = Math.random() < 0.3; // 30% probabilità borraccia, 70% ostacolo
+        items.push({
+            x: lanes[lane],
+            y: -50,
+            type: isBonus ? 'bonus' : 'obstacle',
+            emoji: isBonus ? '💧' : (Math.random() < 0.5 ? '🕳️' : '🐕')
+        });
+    }
+
+    function drawRoad() {
+        // Asfalto
+        ctx.fillStyle = '#444';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Bordi strada (erba)
+        ctx.fillStyle = '#27ae60';
+        ctx.fillRect(0, 0, 15, canvas.height);
+        ctx.fillRect(canvas.width - 15, 0, 15, canvas.height);
+
+        // Strisce delle corsie animate
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([30, 30]);
+        ctx.lineDashOffset = -roadOffset;
+
+        ctx.beginPath();
+        ctx.moveTo(120, 0);
+        ctx.lineTo(120, canvas.height);
+        ctx.moveTo(240, 0);
+        ctx.lineTo(240, canvas.height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
+
+    function drawPlayer() {
+        const x = lanes[currentLane];
+        const y = canvas.height - 90;
+
+        // Ciclista
+        ctx.font = '45px Arial';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🚴‍♂️', x, y);
+
+        // Etichetta Oscar
+        ctx.fillStyle = '#f1c40f';
+        ctx.font = 'bold 14px Arial';
+        ctx.fillText('OSCAR', x, y + 32);
+    }
+
+    function update() {
+        if (isGameOver) return;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Muovi strada e aumenta punteggio/velocità
+        roadOffset += gameSpeed;
+        score += 0.02 * (gameSpeed / 5);
+        gameSpeed += 0.002; // Accelera lentamente all'infinito
+        scoreEl.innerText = score.toFixed(1);
+
+        drawRoad();
+        drawPlayer();
+
+        // Gestione ostacoli e bonus
+        spawnTimer++;
+        if (spawnTimer > Math.max(25, 65 - gameSpeed * 2)) {
+            spawnItem();
+            spawnTimer = 0;
+        }
+
+        for (let i = items.length - 1; i >= 0; i--) {
+            let item = items[i];
+            item.y += gameSpeed;
+
+            // Disegna oggetto
+            ctx.font = '38px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(item.emoji, item.x, item.y);
+
+            // Controllo collisioni
+            const playerY = canvas.height - 90;
+            if (Math.abs(item.y - playerY) < 35 && item.x === lanes[currentLane]) {
+                if (item.type === 'bonus') {
+                    score += 2.0; // Bonus +2 km
+                    items.splice(i, 1);
+                    continue;
+                } else {
+                    endGame();
+                    return;
+                }
+            }
+
+            // Rimuovi oggetti fuori schermo
+            if (item.y > canvas.height + 50) {
+                items.splice(i, 1);
+            }
+        }
+
+        animationId = requestAnimationFrame(update);
+    }
+
+    function endGame() {
+        isGameOver = true;
+        cancelAnimationFrame(animationId);
+        
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem('oscarHighScore', highScore);
+            highScoreEl.innerText = parseFloat(highScore).toFixed(1);
+        }
+
+        finalMessage.innerHTML = `Hai percorso <strong>${score.toFixed(1)} km</strong>!<br><br><em>"Ottimo giro, ma Alessandro e Sergio sono già al bar a fare aperitivo!"</em>`;
+        gameOverScreen.classList.remove('hidden');
+    }
+</script>
+
+</body>
+</html>
